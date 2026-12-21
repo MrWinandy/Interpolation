@@ -19,7 +19,6 @@ const pointsPanel = document.getElementById("pointsPanel") as HTMLDivElement;
 const resetBtn = document.getElementById("resetBtn") as HTMLButtonElement;
 const splineToggle = document.getElementById("splineToggle") as HTMLInputElement;
 const editTangents = document.getElementById("editTangents") as HTMLInputElement;
-const tensionValue = document.getElementById("tensionValue") as HTMLSpanElement;
 
 const snapGrid = document.getElementById("snapGrid") as HTMLInputElement;
 const gridStepInput = document.getElementById("gridStep") as HTMLInputElement;
@@ -38,9 +37,15 @@ let dragDistanceSq = 0;
 let lastPointerPos: { x: number; y: number } | null = null;
 let suppressNextClick = false;
 
-// Picking tolerances (in data units; adjust to taste)
-const HANDLE_TOL = 0.5;
-const POINT_TOL = 0.4;
+// Picking tolerances in screen pixels, so picking feels the same at any zoom level
+const HANDLE_TOL = 10;
+const POINT_TOL = 10;
+
+// Catmull-Rom tension: 0 = standard Catmull-Rom, 1 = zero tangents
+const TENSION = 0;
+
+// At most this many grid lines per axis; the snap step can be finer than the drawn grid
+const MAX_GRID_LINES = 50;
 
 // ------- Plotly setup -------
 const layout: any = {
@@ -92,7 +97,7 @@ const traceHandleLinks: any = {
 
 const config = {
     displayModeBar: true,
-    scrollZoom: true,         // no wheel zoom
+    scrollZoom: true,         // wheel zoom enabled
     doubleClick: false,       // no double-click autoscale
     modeBarButtonsToRemove: [
         'zoom2d', 'pan2d', 'select2d', 'lasso2d',
@@ -115,50 +120,88 @@ function mul(a: Vec, s: number): Vec { return { x: a.x * s, y: a.y * s }; }
 function sub(a: Vec, b: Vec): Vec { return { x: a.x - b.x, y: a.y - b.y }; }
 function len(a: Vec): number { return Math.hypot(a.x, a.y); }
 
-function clampHandleMagnitude(p0: Vec, p1: Vec, h: Vec): Vec {
-    const chord = len(sub(p1, p0));
-    const maxMag = Math.max(0.0001, 1.5 * chord);
+function clampMagnitude(h: Vec, maxMag: number): Vec {
     const mag = len(h);
     if (mag <= maxMag) return h;
-    const s = maxMag / mag;
-    return mul(h, s);
+    return mul(h, maxMag / mag);
 }
 
-// Compute auto tangents (Catmull-Rom style) for points sorted by x.
-function computeAutoTangents(sorted: Point[], tension: number): Record<number, Vec> {
-    const m: Record<number, Vec> = {};
+// Points ordered by x; ties broken by id so the order is stable.
+function sortedPoints(): Point[] {
+    return points.slice().sort((a, b) => a.x - b.x || a.id - b.id);
+}
+
+// Longest tangent allowed at sorted[i]: 1.5 × the shorter of its neighbouring chords.
+// One limit per point (not per segment) keeps the tangent identical on both sides of the
+// point, so the curve stays C1, and stops long tangents from looping on short segments.
+function maxTangentAt(sorted: Point[], i: number): number {
+    const p = sorted[i];
+    const chords: number[] = [];
+    if (i > 0) chords.push(len(sub(p, sorted[i - 1])));
+    if (i < sorted.length - 1) chords.push(len(sub(sorted[i + 1], p)));
+    if (chords.length === 0) return Infinity;
+    return Math.max(0.0001, 1.5 * Math.min(...chords));
+}
+
+// Catmull-Rom tangent for sorted[i] (before clamping).
+function autoTangentAt(sorted: Point[], i: number): Vec {
     const n = sorted.length;
-    const l = 5;
+    if (n < 2) return { x: 0, y: 0 };
+    const k = 1 - TENSION;
+    if (i === 0) return mul(sub(sorted[1], sorted[0]), k);
+    if (i === n - 1) return mul(sub(sorted[n - 1], sorted[n - 2]), k);
+    return mul(sub(sorted[i + 1], sorted[i - 1]), k / 2);
+}
 
-    for (let i = 0; i < n; i++) {
-        const p = sorted[i];
-        let tangent: Vec = { x: 0, y: 0 };
-
-        if (n === 1) {
-            tangent = { x: 0, y: 0 };
-        } else if (i === 0) {
-            const p1 = sorted[i + 1];
-            tangent = { x: 5, y: 0 };
-        } else if (i === n - 1) {
-            const pm1 = sorted[i - 1];
-            tangent = { x: 5, y: 0 };
-        } else {
-            const pNext = sorted[i + 1];
-            const pPrev = sorted[i - 1];
-            tangent = { x: 5, y: 0 };
-        }
-
-        m[p.id] = tangent;
-    }
-
+// The tangent actually used for every point: the manual one if set, else Catmull-Rom,
+// always clamped. The curve, the handles, the table and every export use this one map.
+function resolveTangents(sorted: Point[]): Record<number, Vec> {
+    const m: Record<number, Vec> = {};
+    sorted.forEach((p, i) => {
+        const raw = isManual(p) ? { x: p.tx!, y: p.ty! } : autoTangentAt(sorted, i);
+        m[p.id] = clampMagnitude(raw, maxTangentAt(sorted, i));
+    });
     return m;
+}
+
+function isManual(p: Point): boolean {
+    return p.tx !== undefined && p.ty !== undefined;
+}
+
+// Clamp a tangent the user is setting on p, using the same rule as resolveTangents.
+function clampTangentFor(p: Point, h: Vec): Vec {
+    const sorted = sortedPoints();
+    const i = sorted.findIndex(s => s.id === p.id);
+    return i < 0 ? h : clampMagnitude(h, maxTangentAt(sorted, i));
+}
+
+type Segment = { p0: Vec; p1: Vec; m0: Vec; m1: Vec };
+
+// The Hermite segments of the current curve. With "Smooth spline" off both tangents are
+// the chord, which makes the Hermite segment an exact straight line.
+function buildSegments(): Segment[] {
+    const sorted = sortedPoints();
+    const tangents = resolveTangents(sorted);
+    const smooth = splineToggle.checked;
+    const segs: Segment[] = [];
+    for (let i = 0; i + 1 < sorted.length; i++) {
+        const p0 = { x: sorted[i].x, y: sorted[i].y };
+        const p1 = { x: sorted[i + 1].x, y: sorted[i + 1].y };
+        const chord = sub(p1, p0);
+        segs.push({
+            p0, p1,
+            m0: smooth ? tangents[sorted[i].id] : chord,
+            m1: smooth ? tangents[sorted[i + 1].id] : chord,
+        });
+    }
+    return segs;
 }
 
 // ------- Grid snapping -------
 
 function gridStep(): number {
     const v = parseFloat(gridStepInput.value);
-    return isFinite(v) && v > 0 ? v : 0.5;
+    return isFinite(v) && v > 0 ? v : 1;
 }
 
 function snapVal(v: number, step: number): number {
@@ -174,49 +217,43 @@ function snapIfEnabled(p: Vec, shiftBypass: boolean): Vec {
     return snapPoint(p, gridStep());
 }
 
-function updateGridTicking() {
+// Grid-line spacing for an axis: the snap step, or a multiple of it when the snap step
+// would draw more than MAX_GRID_LINES lines across the visible range.
+function tickSpacing(range: number[] | undefined): number {
     const step = gridStep();
-    layout.xaxis.dtick = step;
-    layout.yaxis.dtick = step;
+    const span = range && range.length === 2 ? Math.abs(range[1] - range[0]) : 20;
+    return step * Math.max(1, Math.ceil(span / step / MAX_GRID_LINES));
+}
+
+// Layout for the next Plotly.react call. It is a new object built from the plot's current
+// layout, so Plotly sees the dtick change and keeps the user's pan and zoom.
+function nextLayout(): any {
+    const cur = (plotDiv as any).layout ?? layout;
+    return {
+        ...cur,
+        xaxis: { ...cur.xaxis, dtick: tickSpacing(cur.xaxis?.range) },
+        yaxis: { ...cur.yaxis, dtick: tickSpacing(cur.yaxis?.range) },
+    };
 }
 
 // ------- Rendering -------
 
-function redraw() {
-    // Ensure grid dtick reflects current snap settings
-    updateGridTicking();
-
-    const sorted = points.slice().sort((a, b) => a.x - b.x);
-
-    const auto = computeAutoTangents(sorted, 0);
+function redraw(renderPanel = true) {
+    const sorted = sortedPoints();
+    const tangents = resolveTangents(sorted);
 
     const curveXs: number[] = [];
     const curveYs: number[] = [];
+    const steps = splineToggle.checked ? 48 : 1;
 
-    for (let i = 0; i + 1 < sorted.length; i++) {
-        const p0 = sorted[i];
-        const p1 = sorted[i + 1];
-
-        const m0 = p0.tx !== undefined && p0.ty !== undefined ? { x: p0.tx, y: p0.ty } : auto[p0.id] ?? { x: 0, y: 0 };
-        const m1 = p1.tx !== undefined && p1.ty !== undefined ? { x: p1.tx, y: p1.ty } : auto[p1.id] ?? { x: 0, y: 0 };
-
-        const m0c = clampHandleMagnitude({ x: p0.x, y: p0.y }, { x: p1.x, y: p1.y }, m0);
-        const m1c = clampHandleMagnitude({ x: p0.x, y: p0.y }, { x: p1.x, y: p1.y }, m1);
-
-        const steps = splineToggle.checked ? 48 : 2;
-        const seg = sampleHermiteSegment(
-            { x: p0.x, y: p0.y },
-            { x: p1.x, y: p1.y },
-            m0c, m1c,
-            steps
-        );
-
+    buildSegments().forEach((s, i) => {
+        const seg = sampleHermiteSegment(s.p0, s.p1, s.m0, s.m1, steps);
         const startIdx = (i === 0) ? 0 : 1;
         for (let k = startIdx; k < seg.length; k++) {
             curveXs.push(seg[k].x);
             curveYs.push(seg[k].y);
         }
-    }
+    });
 
     const markerXs = sorted.map(p => p.x);
     const markerYs = sorted.map(p => p.y);
@@ -229,7 +266,7 @@ function redraw() {
 
     if (showHandles) {
         for (const p of sorted) {
-            const tVec = (p.tx !== undefined && p.ty !== undefined) ? { x: p.tx!, y: p.ty! } : auto[p.id] ?? { x: 0, y: 0 };
+            const tVec = tangents[p.id];
             const hx = p.x + tVec.x;
             const hy = p.y + tVec.y;
             handleXs.push(hx);
@@ -244,11 +281,21 @@ function redraw() {
         { ...traceMarkers, x: markerXs, y: markerYs },
         { ...traceHandleLinks, x: linkXs, y: linkYs, visible: showHandles },
         { ...traceHandles, x: handleXs, y: handleYs, visible: showHandles },
-    ], layout);
+    ], nextLayout());
 
-    // Render editable list below
-    renderPointsPanel(sorted, auto);
+    // Render editable list below (skipped while dragging; redrawn on pointerup)
+    if (renderPanel) renderPointsPanel(sorted, tangents);
 }
+
+// Keep the grid spacing sensible when the user zooms or pans.
+(plotDiv as any).on("plotly_relayout", () => {
+    const cur = (plotDiv as any).layout;
+    const dx = tickSpacing(cur.xaxis?.range);
+    const dy = tickSpacing(cur.yaxis?.range);
+    if (cur.xaxis?.dtick !== dx || cur.yaxis?.dtick !== dy) {
+        Plotly.relayout(plotDiv, { "xaxis.dtick": dx, "yaxis.dtick": dy });
+    }
+});
 
 // ------- Coordinate conversion & picking -------
 
@@ -260,15 +307,14 @@ function eventToDataCoords(ev: MouseEvent | PointerEvent): Vec | null {
     const xPixel = ev.clientX - rect.left;
     const yPixel = ev.clientY - rect.top;
 
-    const leftPad = full.l ?? full.margin?.l ?? 0;
-    const topPad = full.t ?? full.margin?.t ?? 0;
+    // _size holds the real plot-area offsets (they differ from margin once Plotly auto-margins)
+    const size = full._size;
+    if (!size || typeof size.w !== "number" || typeof size.h !== "number") return null;
+    const { w, h } = size;
 
-    const innerX = xPixel - leftPad;
-    const innerY = yPixel - topPad;
+    const innerX = xPixel - (size.l ?? 0);
+    const innerY = yPixel - (size.t ?? 0);
 
-    const w = full._size?.w;
-    const h = full._size?.h;
-    if (typeof w !== "number" || typeof h !== "number") return null;
     if (innerX < 0 || innerY < 0 || innerX > w || innerY > h) return null;
 
     const pxToX = full.xaxis.p2c ?? full.xaxis.p2l;
@@ -280,32 +326,37 @@ function eventToDataCoords(ev: MouseEvent | PointerEvent): Vec | null {
     return (typeof x === "number" && typeof y === "number") ? { x, y } : null;
 }
 
-function currentAutoTangents(): Record<number, Vec> {
-    const sorted = points.slice().sort((a, b) => a.x - b.x);
-    return computeAutoTangents(sorted, 0);
+function currentTangents(): Record<number, Vec> {
+    return resolveTangents(sortedPoints());
 }
 
-// Find nearest handle to mouse in data units
+// Screen distance in pixels between two points given in data units.
+function pixelDistance(a: Vec, b: Vec): number {
+    const full = (plotDiv as any)._fullLayout;
+    const xa = full?.xaxis, ya = full?.yaxis;
+    if (!xa?.l2p || !ya?.l2p) return Infinity;
+    return Math.hypot(xa.l2p(a.x) - xa.l2p(b.x), ya.l2p(a.y) - ya.l2p(b.y));
+}
+
+// Find nearest handle to mouse (tolerance in pixels)
 function findNearestHandle(mouse: Vec, tol = HANDLE_TOL): { id: number; dist: number } | null {
-    const auto = currentAutoTangents();
+    const tangents = currentTangents();
     let best: { id: number; dist: number } | null = null;
 
     for (const p of points) {
-        const tVec = (p.tx !== undefined && p.ty !== undefined) ? { x: p.tx!, y: p.ty! } : auto[p.id] ?? { x: 0, y: 0 };
-        const hx = p.x + tVec.x;
-        const hy = p.y + tVec.y;
-        const d = Math.hypot(mouse.x - hx, mouse.y - hy);
+        const t = tangents[p.id];
+        const d = pixelDistance(mouse, { x: p.x + t.x, y: p.y + t.y });
         if (best === null || d < best.dist) best = { id: p.id, dist: d };
     }
 
     return (best && best.dist <= tol) ? best : null;
 }
 
-// Find nearest point to mouse in data units
+// Find nearest point to mouse (tolerance in pixels)
 function findNearestPoint(mouse: Vec, tol = POINT_TOL): { id: number; dist: number } | null {
     let best: { id: number; dist: number } | null = null;
     for (const p of points) {
-        const d = Math.hypot(mouse.x - p.x, mouse.y - p.y);
+        const d = pixelDistance(mouse, p);
         if (best === null || d < best.dist) best = { id: p.id, dist: d };
     }
     return (best && best.dist <= tol) ? best : null;
@@ -395,26 +446,11 @@ plotDiv.addEventListener("pointermove", (ev: PointerEvent) => {
         if (!p) return;
 
         const target = snapIfEnabled(mouse, shiftBypass);
-        let h = { x: target.x - p.x, y: target.y - p.y };
-
-        const sorted = points.slice().sort((a, b) => a.x - b.x);
-        const idx = sorted.findIndex(s => s.id === p.id);
-        const left = idx > 0 ? sorted[idx - 1] : null;
-        const right = idx < sorted.length - 1 ? sorted[idx + 1] : null;
-
-        let ref: Vec | null = null;
-        if (left && right) {
-            const dl = Math.hypot(p.x - left.x, p.y - left.y);
-            const dr = Math.hypot(right.x - p.x, right.y - p.y);
-            ref = (dl >= dr) ? { x: left.x, y: left.y } : { x: right.x, y: right.y };
-        } else if (left) ref = { x: left.x, y: left.y };
-        else if (right) ref = { x: right.x, y: right.y };
-
-        if (ref) h = clampHandleMagnitude({ x: p.x, y: p.y }, ref, h);
+        const h = clampTangentFor(p, { x: target.x - p.x, y: target.y - p.y });
 
         p.tx = h.x;
         p.ty = h.y;
-        redraw();
+        redraw(false);
         return;
     }
 
@@ -426,7 +462,7 @@ plotDiv.addEventListener("pointermove", (ev: PointerEvent) => {
         const snapped = snapIfEnabled(mouse, shiftBypass);
         p.x = snapped.x;
         p.y = snapped.y;
-        redraw();
+        redraw(false);
     }
 });
 
@@ -440,8 +476,10 @@ plotDiv.addEventListener("pointerup", (ev: PointerEvent) => {
     }
     dragDistanceSq = 0;
 
+    const wasDragging = draggingHandlePointId !== null || draggingPointId !== null;
     draggingHandlePointId = null;
     draggingPointId = null;
+    if (wasDragging) redraw(); // the table was not refreshed during the drag
 
     try { plotDiv.releasePointerCapture(ev.pointerId); } catch {}
 });
@@ -480,37 +518,15 @@ plotDiv.addEventListener("click", (ev: MouseEvent) => {
 function deg(rad: number): number { return rad * (180 / Math.PI); }
 function rad(degVal: number): number { return degVal * (Math.PI / 180); }
 
-function neighborsOf(p: Point): { left: Point | null; right: Point | null } {
-    const sorted = points.slice().sort((a, b) => a.x - b.x);
-    const idx = sorted.findIndex(s => s.id === p.id);
-    return {
-        left: idx > 0 ? sorted[idx - 1] : null,
-        right: idx < sorted.length - 1 ? sorted[idx + 1] : null,
-    };
-}
-
-function clampManualHandleFor(p: Point, h: Vec): Vec {
-    const { left, right } = neighborsOf(p);
-    let ref: Vec | null = null;
-    if (left && right) {
-        const dl = Math.hypot(p.x - left.x, p.y - left.y);
-        const dr = Math.hypot(right.x - p.x, right.y - p.y);
-        ref = (dl >= dr) ? { x: left.x, y: left.y } : { x: right.x, y: right.y };
-    } else if (left) ref = { x: left.x, y: left.y };
-    else if (right) ref = { x: right.x, y: right.y };
-
-    return ref ? clampHandleMagnitude({ x: p.x, y: p.y }, ref, h) : h;
-}
-
-function renderPointsPanel(sorted: Point[], auto: Record<number, Vec>) {
+function renderPointsPanel(sorted: Point[], tangents: Record<number, Vec>) {
     const rows = sorted.map((p, idx) => {
-        const isManual = p.tx !== undefined && p.ty !== undefined;
-        const t = isManual ? { x: p.tx!, y: p.ty! } : (auto[p.id] ?? { x: 0, y: 0 });
+        const manual = isManual(p);
+        const t = tangents[p.id];
         const angleDeg = deg(Math.atan2(t.y, t.x));
         const mag = Math.hypot(t.x, t.y);
 
         // Disable inputs when tangent is auto
-        const disabled = isManual ? "" : "disabled";
+        const disabled = manual ? "" : "disabled";
 
         return `
       <tr>
@@ -520,7 +536,7 @@ function renderPointsPanel(sorted: Point[], auto: Record<number, Vec>) {
 
         <td>
           <label>
-            <input type="checkbox" ${isManual ? "checked" : ""} data-id="${p.id}" data-role="manual" />
+            <input type="checkbox" ${manual ? "checked" : ""} data-id="${p.id}" data-role="manual" />
             Manual
           </label>
         </td>
@@ -590,56 +606,24 @@ pointsPanel.addEventListener("change", (ev) => {
         return;
     }
 
-    // Ensure manual tangent is enabled when editing tangent fields
-    const ensureManual = () => {
-        if (p.tx === undefined || p.ty === undefined) {
-            const auto = currentAutoTangents();
-            const t0 = auto[p.id] ?? { x: 0, y: 0 };
-            p.tx = t0.x; p.ty = t0.y;
-        }
-    };
-
-    if (role === "tx") {
-        ensureManual();
-        let h = clampManualHandleFor(p, { x: val, y: p.ty ?? 0 });
-        // Apply snap to handle endpoint (point + vector)
-        const endpoint = snapIfEnabled({ x: p.x + h.x, y: p.y + h.y }, false);
-        p.tx = endpoint.x - p.x;
-        p.ty = endpoint.y - p.y;
-        redraw();
-        return;
+    // Tangent fields: typed values are used as typed (no grid snapping), only clamped.
+    // The starting tangent is the one currently in use, so untouched components are kept.
+    const cur = currentTangents()[p.id] ?? { x: 0, y: 0 };
+    let h: Vec | null = null;
+    if (role === "tx") h = { x: val, y: cur.y };
+    else if (role === "ty") h = { x: cur.x, y: val };
+    else if (role === "angle") {
+        const mag = len(cur);
+        h = { x: mag * Math.cos(rad(val)), y: mag * Math.sin(rad(val)) };
+    } else if (role === "mag") {
+        const ang = Math.atan2(cur.y, cur.x);
+        h = { x: val * Math.cos(ang), y: val * Math.sin(ang) };
     }
-    if (role === "ty") {
-        ensureManual();
-        let h = clampManualHandleFor(p, { x: p.tx ?? 0, y: val });
-        const endpoint = snapIfEnabled({ x: p.x + h.x, y: p.y + h.y }, false);
-        p.tx = endpoint.x - p.x;
-        p.ty = endpoint.y - p.y;
+    if (h) {
+        h = clampTangentFor(p, h);
+        p.tx = h.x;
+        p.ty = h.y;
         redraw();
-        return;
-    }
-    if (role === "angle") {
-        ensureManual();
-        const curMag = Math.hypot(p.tx!, p.ty!);
-        const ang = rad(val); // degrees -> radians
-        let h = { x: curMag * Math.cos(ang), y: curMag * Math.sin(ang) };
-        h = clampManualHandleFor(p, h);
-        const endpoint = snapIfEnabled({ x: p.x + h.x, y: p.y + h.y }, false);
-        p.tx = endpoint.x - p.x;
-        p.ty = endpoint.y - p.y;
-        redraw();
-        return;
-    }
-    if (role === "mag") {
-        ensureManual();
-        const curAng = Math.atan2(p.ty!, p.tx!);
-        let h = { x: val * Math.cos(curAng), y: val * Math.sin(curAng) };
-        h = clampManualHandleFor(p, h);
-        const endpoint = snapIfEnabled({ x: p.x + h.x, y: p.y + h.y }, false);
-        p.tx = endpoint.x - p.x;
-        p.ty = endpoint.y - p.y;
-        redraw();
-        return;
     }
 });
 
@@ -656,9 +640,8 @@ pointsPanel.addEventListener("click", (ev) => {
     if (role === "manual") {
         const input = target as HTMLInputElement;
         if (input.checked) {
-            // enable manual: seed from auto
-            const auto = currentAutoTangents();
-            const t0 = auto[p.id] ?? { x: 0, y: 0 };
+            // enable manual: seed from the (clamped) auto tangent in use
+            const t0 = currentTangents()[p.id] ?? { x: 0, y: 0 };
             p.tx = t0.x; p.ty = t0.y;
         } else {
             // disable: return to auto
@@ -689,7 +672,7 @@ resetBtn.addEventListener("click", () => {
     redraw();
 });
 
-splineToggle.addEventListener("change", redraw);
+splineToggle.addEventListener("change", () => redraw());
 
 editTangents.addEventListener("change", () => {
     redraw();
@@ -717,22 +700,12 @@ type XY = { x: number; y: number };
 
 /** Sample the current Hermite curve at N points per segment. */
 function sampleCurvePoints(stepsPerSeg: number): XY[] {
-    const sorted = points.slice().sort((a, b) => a.x - b.x);
-    const auto = computeAutoTangents(sorted, 0);
-
     const out: XY[] = [];
-    for (let i = 0; i + 1 < sorted.length; i++) {
-        const p0 = sorted[i], p1 = sorted[i + 1];
-        const m0 = p0.tx !== undefined && p0.ty !== undefined ? { x: p0.tx, y: p0.ty } : auto[p0.id] ?? { x: 0, y: 0 };
-        const m1 = p1.tx !== undefined && p1.ty !== undefined ? { x: p1.tx, y: p1.ty } : auto[p1.id] ?? { x: 0, y: 0 };
-
-        const m0c = clampHandleMagnitude({ x: p0.x, y: p0.y }, { x: p1.x, y: p1.y }, m0);
-        const m1c = clampHandleMagnitude({ x: p0.x, y: p0.y }, { x: p1.x, y: p1.y }, m1);
-
-        const seg = sampleHermiteSegment({ x: p0.x, y: p0.y }, { x: p1.x, y: p1.y }, m0c, m1c, stepsPerSeg);
+    buildSegments().forEach((s, i) => {
+        const seg = sampleHermiteSegment(s.p0, s.p1, s.m0, s.m1, stepsPerSeg);
         const startIdx = (i === 0) ? 0 : 1; // avoid duplicating the join point
         for (let k = startIdx; k < seg.length; k++) out.push({ x: seg[k].x, y: seg[k].y });
-    }
+    });
     return out;
 }
 
@@ -751,7 +724,7 @@ function makeGeogebraPolyline(samplesPerSeg = 48): string {
 
 /** Build Spline command through clicked (sorted) points; optional order / weight. */
 function makeGeogebraSpline(order: number | null = null, weight: "default" | "absx" = "default"): string {
-    const sorted = points.slice().sort((a, b) => a.x - b.x).map(p => ({ x: p.x, y: p.y }));
+    const sorted = sortedPoints().map(p => ({ x: p.x, y: p.y }));
     const list = toGeogebraListLiteral(sorted);
     const weightExpr = weight === "absx" ? "abs(x)+0*y" : "sqrt(x^2+y^2)";
     if (order && order >= 3) {
@@ -768,9 +741,9 @@ function makeGeogebraSpline(order: number | null = null, weight: "default" | "ab
 
 /** Build piecewise Hermite parametric Curve(x(t), y(t), t, 0, 1) with If(...) pieces. */
 function makeGeogebraParametric(): string {
-    const sorted = points.slice().sort((a, b) => a.x - b.x);
-    const auto = computeAutoTangents(sorted, 0);
-    const nSeg = Math.max(0, sorted.length - 1);
+    // Same segments (and clamped tangents) as the curve on screen
+    const segs = buildSegments();
+    const nSeg = segs.length;
     if (nSeg === 0) return "// Add at least two points";
 
     // Build cubic coefficients per segment: x(s)=ax s^3 + bx s^2 + cx s + dx, s in [0,1]
@@ -779,9 +752,7 @@ function makeGeogebraParametric(): string {
     const coefsY: Coefs[] = [];
 
     for (let i = 0; i < nSeg; i++) {
-        const p0 = sorted[i], p1 = sorted[i + 1];
-        const m0 = p0.tx !== undefined && p0.ty !== undefined ? { x: p0.tx, y: p0.ty } : auto[p0.id] ?? { x: 0, y: 0 };
-        const m1 = p1.tx !== undefined && p1.ty !== undefined ? { x: p1.tx, y: p1.ty } : auto[p1.id] ?? { x: 0, y: 0 };
+        const { p0, p1, m0, m1 } = segs[i];
 
         const axX = 2*p0.x - 2*p1.x + m0.x + m1.x;
         const bxX = -3*p0.x + 3*p1.x - 2*m0.x - m1.x;
