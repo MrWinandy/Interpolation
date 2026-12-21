@@ -1,21 +1,16 @@
 {
-  "name": "Interpolation",
-  "version": "1.0.0",
-  "description": "",
-  "main": "src/main.js",
-  "scripts": {
-    "main": "echo \"Error: no test specified\" && exit 1"
-  },
+  "name": "interpolation",
+  "version": "2.0.0",
+  "description": "Interactive Hermite / Catmull-Rom curve editor with GeoGebra export",
   "private": true,
-  "dependencies": {
-    "-": "^0.0.1",
-    "@types/plotly.js": "^3.0.9",
-    "basic": "^2.0.3",
-    "plotly.js": "^3.3.1",
-    "plotly.js-dist": "^3.3.1",
-    "tsc": "^2.0.4"
+  "type": "module",
+  "scripts": {
+    "build": "tsc",
+    "watch": "tsc --watch",
+    "serve": "python3 scripts/serve.py 8000",
+    "test": "tsc && node --test tests/"
   },
   "devDependencies": {
-    "ts-node": "^10.9.2"
+    "typescript": "^5.6.0"
   }
 }
