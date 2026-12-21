@@ -3,11 +3,11 @@
 // Interactions (no modes):
 //   click empty grid      add a point (snapped unless Shift is held)
 //   drag a point          move it
-//   drag a handle         set that point's tangent (handles are shown for the selected point)
+//   drag a handle         set that point's tangent; the handle follows the cursor exactly
 //   double-click a point  reset its tangent to auto
 //   Alt+click / right-click a point   delete it
 //   drag empty grid       pan;   wheel / pinch   zoom
-import { add, buildSegments, clampTangentFor, length, resolveTangents, scale, snapVec, sub, toBezier, } from "./geometry.js";
+import { add, buildSegments, length, resolveTangents, scale, snapVec, sub, toBezier, } from "./geometry.js";
 const POINT_HIT = 14; // px
 const HANDLE_HIT = 12; // px
 const DRAG_THRESHOLD = 4; // px before a press on the grid counts as a pan
@@ -220,11 +220,11 @@ export class CurveCanvas {
         else if (drag?.kind === "handle") {
             const p = this.store.points.find(q => q.id === drag.id);
             if (p) {
-                // The handle sits at p ± m/3 (the Bézier control point), so m = ±3 (handle − p)
-                const target = this.snap(this.toGrid(pos), e.shiftKey);
-                const m = scale(sub(target, p), 3 * drag.side);
+                // The handle sits at p ± m/3 (the Bézier control point), so m = ±3 (handle − p).
+                // No snapping and no clamping: the handle stays exactly under the cursor.
+                const m = scale(sub(this.toGrid(pos), p), 3 * drag.side);
                 if (length(m) > 1e-9)
-                    this.store.setTangent(drag.id, clampTangentFor(this.store.points, drag.id, m));
+                    this.store.setTangent(drag.id, m);
             }
         }
         else if (drag?.kind === "pan") {

@@ -1,5 +1,5 @@
 // Editable list of points: exact coordinates, slope and length of each tangent.
-import { clampTangentFor, length, resolveTangents, scale, slopeOf, sortByX, tangentFromSlope } from "./geometry.js";
+import { length, resolveTangents, scale, slopeOf, sortByX, tangentFromSlope } from "./geometry.js";
 const fmt = (v, decimals = 3) => {
     if (!Number.isFinite(v))
         return "∞";
@@ -100,13 +100,13 @@ export class PointsTable {
                 break;
             case "slope": {
                 const len = length(current) || 1;
-                this.store.setTangent(id, clampTangentFor(this.store.points, id, tangentFromSlope(value, len)));
+                this.store.setTangent(id, tangentFromSlope(value, len));
                 break;
             }
             case "length": {
                 const len = Math.abs(value);
                 const dir = length(current) > 1e-12 ? scale(current, 1 / length(current)) : { x: 1, y: 0 };
-                this.store.setTangent(id, clampTangentFor(this.store.points, id, scale(dir, len)));
+                this.store.setTangent(id, scale(dir, len));
                 break;
             }
         }

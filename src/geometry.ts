@@ -42,7 +42,7 @@ export function clampLength(v: Vec, max: number): Vec {
     return l <= max ? v : scale(v, max / l);
 }
 
-/** Longest tangent allowed at sorted[i]. The same limit applies on both sides of the point, so the curve stays C1. */
+/** Longest auto tangent at sorted[i]. The same limit applies on both sides of the point, so the curve stays C1. */
 export function maxTangentAt(sorted: readonly Vec[], i: number): number {
     const chords: number[] = [];
     if (i > 0) chords.push(length(sub(sorted[i], sorted[i - 1])));
@@ -62,24 +62,17 @@ export function autoTangentAt(sorted: readonly Vec[], i: number, tension = 0): V
 }
 
 /**
- * The tangent actually used at every point (manual or auto, always clamped), keyed by id.
+ * The tangent actually used at every point, keyed by id. Auto tangents are clamped so the
+ * curve cannot loop; manual tangents are used exactly as the user set them.
  * The canvas, the table and every export read tangents from here, so they always agree.
  */
 export function resolveTangents(points: readonly Point[], tension = 0): Map<number, Vec> {
     const sorted = sortByX(points);
     const out = new Map<number, Vec>();
     sorted.forEach((p, i) => {
-        const raw = p.tangent ?? autoTangentAt(sorted, i, tension);
-        out.set(p.id, clampLength(raw, maxTangentAt(sorted, i)));
+        out.set(p.id, p.tangent ?? clampLength(autoTangentAt(sorted, i, tension), maxTangentAt(sorted, i)));
     });
     return out;
-}
-
-/** Clamp a tangent the user is setting on point `id` with the same rule as resolveTangents. */
-export function clampTangentFor(points: readonly Point[], id: number, v: Vec): Vec {
-    const sorted = sortByX(points);
-    const i = sorted.findIndex(p => p.id === id);
-    return i < 0 ? v : clampLength(v, maxTangentAt(sorted, i));
 }
 
 /**

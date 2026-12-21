@@ -7,7 +7,7 @@
   "scripts": {
     "build": "tsc",
     "watch": "tsc --watch",
-    "serve": "python3 -m http.server 8000",
+    "serve": "python3 scripts/serve.py 8000",
     "test": "tsc && node --test tests/"
   },
   "devDependencies": {

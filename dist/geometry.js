@@ -16,7 +16,7 @@ export function clampLength(v, max) {
     const l = length(v);
     return l <= max ? v : scale(v, max / l);
 }
-/** Longest tangent allowed at sorted[i]. The same limit applies on both sides of the point, so the curve stays C1. */
+/** Longest auto tangent at sorted[i]. The same limit applies on both sides of the point, so the curve stays C1. */
 export function maxTangentAt(sorted, i) {
     const chords = [];
     if (i > 0)
@@ -40,23 +40,17 @@ export function autoTangentAt(sorted, i, tension = 0) {
     return scale(sub(sorted[i + 1], sorted[i - 1]), k / 2);
 }
 /**
- * The tangent actually used at every point (manual or auto, always clamped), keyed by id.
+ * The tangent actually used at every point, keyed by id. Auto tangents are clamped so the
+ * curve cannot loop; manual tangents are used exactly as the user set them.
  * The canvas, the table and every export read tangents from here, so they always agree.
  */
 export function resolveTangents(points, tension = 0) {
     const sorted = sortByX(points);
     const out = new Map();
     sorted.forEach((p, i) => {
-        const raw = p.tangent ?? autoTangentAt(sorted, i, tension);
-        out.set(p.id, clampLength(raw, maxTangentAt(sorted, i)));
+        out.set(p.id, p.tangent ?? clampLength(autoTangentAt(sorted, i, tension), maxTangentAt(sorted, i)));
     });
     return out;
-}
-/** Clamp a tangent the user is setting on point `id` with the same rule as resolveTangents. */
-export function clampTangentFor(points, id, v) {
-    const sorted = sortByX(points);
-    const i = sorted.findIndex(p => p.id === id);
-    return i < 0 ? v : clampLength(v, maxTangentAt(sorted, i));
 }
 /**
  * The pieces of the curve. With smooth = false both tangents of a piece are its chord,

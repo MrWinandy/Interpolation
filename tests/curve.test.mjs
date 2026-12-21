@@ -19,11 +19,13 @@ test("Catmull-Rom tangents", () => {
     assert.deepEqual(autoTangentAt(s, 3), { x: 6, y: 4 });
 });
 
-test("tangents are clamped to 1.5 × the shorter neighbouring chord", () => {
+test("auto tangents are clamped to 1.5 × the shorter chord; manual ones are not", () => {
     const t = resolveTangents(sample);
     assert.deepEqual(t.get(4), { x: 6, y: 4 }); // under its limit: unchanged
+    // (0,0),(0.5,0),(10,0): Catmull-Rom at the middle is (5,0), limit is 1.5 × 0.5
+    close(length(resolveTangents(pts([0, 0], [0.5, 0], [10, 0])).get(2)), 0.75);
     const manual = [{ ...sample[0], tangent: { x: 100, y: 0 } }, ...sample.slice(1)];
-    close(length(resolveTangents(manual).get(1)), 1.5 * Math.hypot(1, 2));
+    assert.deepEqual(resolveTangents(manual).get(1), { x: 100, y: 0 });
 });
 
 test("the curve passes through every point and is C1 at the joins", () => {

@@ -19,10 +19,11 @@ Draw a smooth curve through points, shape it with tangents, and export it to Geo
 ## How the curve is built
 
 Points are joined from left to right by cubic Hermite pieces. Each point's tangent is either
-automatic (Catmull-Rom: half the vector between its neighbours) or set by you. Every tangent is
-limited to 1.5 × the shorter of its two neighbouring chords, so the curve cannot loop. The limit is
-the same on both sides of a point, so the curve is C1. The square handles are drawn at
-point ± tangent / 3, which are the equivalent Bézier control points.
+automatic (Catmull-Rom: half the vector between its neighbours) or set by you. Automatic tangents
+are limited to 1.5 × the shorter of the two neighbouring chords, so the curve cannot loop; tangents
+you set are used exactly as given. A point has one tangent for both sides, so the curve is C1.
+The square handles are drawn at point ± tangent / 3, which are the equivalent Bézier control
+points, so a handle always sits where you drag it.
 
 ## Development
 
@@ -32,7 +33,7 @@ Pages serves the repository as it is.
 ```bash
 npm install      # TypeScript only
 npm run watch    # recompile on change
-npm run serve    # http://localhost:8000 (ES modules need a server, not file://)
+npm run serve    # http://localhost:8000, no caching (ES modules need a server, not file://)
 npm test         # compile + unit tests (node --test)
 ```
 
