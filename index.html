@@ -1,86 +1,177 @@
-
 <!doctype html>
 <html lang="en">
 <head>
-    <meta charset="utf-8" />
-    <title>Plotly Curve Editor (Points + Tangents)</title>
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <!-- Plotly CDN -->
-    <script src="https://cdn.plot.ly/plotly-2.32.0.min.js"></script>
-    <style>
-        body { font-family: system-ui, sans-serif; margin: 0; padding: 1rem; }
-        #controls { margin-bottom: 1rem; display: flex; gap: 1rem; align-items: center; flex-wrap: wrap; }
-        #plot { width: 100%; max-width: 960px; aspect-ratio: 2/1; border: 1px solid #ddd; }
-        .hint { color: #555; font-size: 0.9rem; }
-
-        /* Points panel styles */
-        #pointsPanel { margin-top: 1rem; max-width: 960px; }
-        table.points { width: 100%; border-collapse: collapse; font-size: 0.95rem; }
-        table.points th, table.points td { border: 1px solid #e5e5e5; padding: 6px 8px; text-align: left; }
-        table.points th { background: #f7f7f7; }
-        table.points input[type="number"] { width: 5.5rem; }
-        table.points .small { width: 4.5rem; }
-        table.points .actions button { margin-right: 0.25rem; }
-    </style>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Interpolation – curve editor</title>
+    <meta name="description" content="Draw a smooth curve through points, shape it with tangents and export it to GeoGebra.">
+    <meta name="color-scheme" content="light dark">
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M3 24C9 24 9 8 16 8s7 16 13 16' fill='none' stroke='%23e8590c' stroke-width='3' stroke-linecap='round'/%3E%3Ccircle cx='16' cy='8' r='3.5' fill='%231c7ed6'/%3E%3C/svg%3E">
+    <link rel="stylesheet" href="styles.css">
+    <script type="module" src="dist/main.js"></script>
 </head>
 <body>
-<div id="controls">
-    <button id="resetBtn">Reset points</button>
-
-    <label>
-        <input type="checkbox" id="splineToggle" checked />
-        Smooth spline (Hermite)
-    </label>
-
-    <label>
-        <input type="checkbox" id="editTangents" />
-        Edit tangents
-    </label>
-
-    <label>
-        <input type="checkbox" id="snapGrid" checked/>
-        Snap to grid
-    </label>
-
-    <label>
-        Grid step
-        <input type="number" id="gridStep" min="0.05" step="0.05" value="1" />
-        <span id="gridStepValue"></span>
-    </label>
-
-    <span class="hint">
-        Click to add a point (disabled in Edit tangents). Alt+Click near a point to delete.
-        Hold <b>Shift</b> to bypass snapping while dragging/adding.
-      </span>
-</div>
-
-<div id="plot"></div>
-
-<!-- Editable list lives here -->
-<div id="pointsPanel"></div>
-
-
-<!-- Export / GeoGebra panel -->
-<div id="exportPanel" style="margin-top:1rem; max-width:960px;">
-    <h3 style="margin:0 0 .5rem">Export to GeoGebra</h3>
-    <div style="display:flex; gap:.5rem; flex-wrap:wrap; margin-bottom:.5rem">
-        <button id="btnExportPolyline">Copy Polyline command</button>
-        <button id="btnExportSpline" title="Uses GeoGebra's own Spline fit through your points; it ignores your tangents, so it will not match the curve exactly">Copy GeoGebra Spline (own fit)</button>
-        <button id="btnExportParam">Copy Parametric Curve</button>
-        <button id="btnDownloadCSV">Download CSV (sampled)</button>
-        <label style="display:inline-flex; align-items:center; gap:.4rem">
-            samples/segment
-            <input id="samplesPerSegment" type="number" min="2" max="200" step="2" value="48" />
-        </label>
+<header class="topbar">
+    <div class="brand">
+        <svg class="logo" viewBox="0 0 32 32" aria-hidden="true"><path d="M3 24C9 24 9 8 16 8s7 16 13 16"/><circle cx="16" cy="8" r="3.5"/></svg>
+        <div>
+            <h1>Interpolation</h1>
+            <p class="tagline">Draw a curve through points, shape it, export it to GeoGebra</p>
+        </div>
     </div>
-    <textarea id="ggbOut" rows="6" style="width:100%; font-family:ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;"></textarea>
-    <p class="hint" style="color:#555; margin-top:.5rem">
-        In GeoGebra Classic: View → Spreadsheet → paste CSV → select x & y columns → Create → List of Points → run <code>Polyline(list1)</code> or <code>Spline(list1)</code> in the Input Bar.
-    </p>
-</div>
 
+    <div class="toolbar" role="toolbar" aria-label="Curve settings">
+        <div class="segmented" role="group" aria-label="Curve type">
+            <button type="button" data-curve="smooth" aria-pressed="true" title="Smooth curve: cubic Hermite through the points (L)">Smooth</button>
+            <button type="button" data-curve="linear" aria-pressed="false" title="Straight lines between the points (L)">Linear</button>
+        </div>
 
-<!-- Your compiled TypeScript bundle -->
-<script src="./dist/index.js"></script>
+        <label class="toggle" title="Snap new and dragged points to the grid. Hold Shift to place freely. (S)">
+            <input type="checkbox" id="snapToggle"><span class="track" aria-hidden="true"></span>Snap
+        </label>
+        <label class="select-label" title="Grid and snap step">
+            Step
+            <select id="gridStep" aria-label="Grid step">
+                <option value="0.1">0.1</option>
+                <option value="0.25">0.25</option>
+                <option value="0.5">0.5</option>
+                <option value="1">1</option>
+                <option value="2">2</option>
+                <option value="5">5</option>
+            </select>
+        </label>
+        <label class="toggle" title="Show the tangent handles of every point, not just the selected one (T)">
+            <input type="checkbox" id="tangentsToggle"><span class="track" aria-hidden="true"></span>All tangents
+        </label>
+
+        <span class="divider" aria-hidden="true"></span>
+
+        <button type="button" class="icon-btn" id="undoBtn" aria-label="Undo" title="Undo (Ctrl/⌘ Z)">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 14L4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 010 11H11"/></svg>
+        </button>
+        <button type="button" class="icon-btn" id="redoBtn" aria-label="Redo" title="Redo (Ctrl/⌘ Shift Z)">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 14l5-5-5-5"/><path d="M20 9H9.5a5.5 5.5 0 000 11H13"/></svg>
+        </button>
+
+        <span class="divider" aria-hidden="true"></span>
+
+        <button type="button" class="btn" id="clearBtn" title="Remove all points (can be undone)">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg>
+            <span>Clear</span>
+        </button>
+        <button type="button" class="btn" id="shareBtn" title="Copy a link that opens this curve">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 14a4 4 0 005.7 0l3-3a4 4 0 00-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 00-5.7 0l-3 3a4 4 0 005.7 5.7l1-1"/></svg>
+            <span>Share</span>
+        </button>
+        <button type="button" class="icon-btn" id="helpBtn" aria-label="Help and shortcuts" title="Help and shortcuts (?)">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 114 2c-1 .7-1.5 1.2-1.5 2.5"/><path d="M12 17h.01"/></svg>
+        </button>
+    </div>
+</header>
+
+<main class="layout">
+    <section class="stage" aria-label="Drawing area">
+        <svg id="canvas" role="img" aria-label="Coordinate grid with the curve. Click to add a point, drag points and handles to shape the curve."></svg>
+
+        <div class="empty-hint" id="emptyHint">
+            <strong>Click anywhere to add a point</strong>
+            <span>Add two or more points and a smooth curve appears through them.</span>
+        </div>
+
+        <div class="readout" id="readout" hidden></div>
+
+        <div class="zoom-controls" role="group" aria-label="Zoom">
+            <button type="button" class="icon-btn" id="zoomInBtn" aria-label="Zoom in" title="Zoom in (+)">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+            </button>
+            <button type="button" class="icon-btn" id="zoomOutBtn" aria-label="Zoom out" title="Zoom out (−)">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/></svg>
+            </button>
+            <button type="button" class="icon-btn" id="fitBtn" aria-label="Fit curve in view" title="Fit curve in view (F)">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></svg>
+            </button>
+        </div>
+    </section>
+
+    <aside class="sidebar">
+        <section class="card" aria-labelledby="pointsTitle">
+            <header class="card-head">
+                <h2 id="pointsTitle">Points <span class="badge" id="pointCount">0</span></h2>
+                <span class="card-note">Type exact values; press Enter to apply</span>
+            </header>
+            <div class="table-wrap">
+                <table class="points">
+                    <thead>
+                    <tr>
+                        <th scope="col" class="idx">#</th>
+                        <th scope="col">x</th>
+                        <th scope="col">y</th>
+                        <th scope="col" title="Slope dy/dx of the tangent">Slope</th>
+                        <th scope="col" title="Length of the tangent: longer tangents make the curve hug the direction longer">Length</th>
+                        <th scope="col">Tangent</th>
+                        <th scope="col"><span class="sr-only">Delete</span></th>
+                    </tr>
+                    </thead>
+                    <tbody id="pointsBody"></tbody>
+                </table>
+            </div>
+        </section>
+
+        <section class="card" aria-labelledby="exportTitle">
+            <header class="card-head">
+                <h2 id="exportTitle">Export</h2>
+            </header>
+            <div class="tabs" role="tablist" aria-label="Export format">
+                <button type="button" role="tab" data-format="parametric">Curve</button>
+                <button type="button" role="tab" data-format="polyline">Polyline</button>
+                <button type="button" role="tab" data-format="spline">Spline</button>
+                <button type="button" role="tab" data-format="csv">CSV</button>
+            </div>
+            <p class="hint" id="exportHint"></p>
+            <label class="field" id="samplesField">
+                Samples per segment
+                <input type="number" id="samples" min="1" max="500" step="1">
+            </label>
+            <textarea id="exportText" readonly spellcheck="false" aria-label="Export output" rows="6"></textarea>
+            <div class="actions">
+                <button type="button" class="btn primary" id="copyBtn">
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 00-2-2H6a2 2 0 00-2 2v8a2 2 0 002 2h2"/></svg>
+                    <span class="label">Copy</span>
+                </button>
+                <button type="button" class="btn" id="downloadBtn">
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg>
+                    <span>Download</span>
+                </button>
+            </div>
+        </section>
+    </aside>
+</main>
+
+<dialog id="helpDialog" aria-labelledby="helpTitle">
+    <header class="dialog-head">
+        <h2 id="helpTitle">How to use</h2>
+        <button type="button" class="icon-btn" id="helpClose" aria-label="Close">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+        </button>
+    </header>
+    <p>The curve passes through your points from left to right. Between two points it is a cubic piece (a cubic Hermite spline). The tangent at each point sets the direction the curve takes there. By default it is chosen automatically (Catmull-Rom).</p>
+    <table class="shortcuts">
+        <tbody>
+        <tr><th>Add a point</th><td>Click on the grid</td></tr>
+        <tr><th>Move a point</th><td>Drag it, or select it and use the arrow keys</td></tr>
+        <tr><th>Change a tangent</th><td>Select a point and drag one of its square handles</td></tr>
+        <tr><th>Back to the automatic tangent</th><td>Double-click the point</td></tr>
+        <tr><th>Delete a point</th><td>Right-click it, Alt-click it, or select it and press <kbd>Delete</kbd></td></tr>
+        <tr><th>Place freely (no snapping)</th><td>Hold <kbd>Shift</kbd> while clicking or dragging</td></tr>
+        <tr><th>Pan / zoom</th><td>Drag the empty grid / scroll or pinch</td></tr>
+        <tr><th>Undo / redo</th><td><kbd>Ctrl/⌘ Z</kbd> / <kbd>Ctrl/⌘ Shift Z</kbd></td></tr>
+        <tr><th>Fit to view</th><td><kbd>F</kbd></td></tr>
+        <tr><th>Toggles</th><td><kbd>L</kbd> smooth/linear, <kbd>S</kbd> snap, <kbd>T</kbd> all tangents</td></tr>
+        </tbody>
+    </table>
+    <p class="hint">Your curve is saved in this browser automatically. Use <strong>Share</strong> to send it to someone else.</p>
+</dialog>
+
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
 </body>
 </html>
