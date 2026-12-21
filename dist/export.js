@@ -1,4 +1,4 @@
-// Export the curve as GeoGebra commands or CSV. Pure functions: no DOM access.
+// Export the curve as GeoGebra commands, pgfplots (LaTeX) or CSV. Pure functions: no DOM access.
 import { buildSegments, cubicCoefficients, sampleCurve, sortByX } from "./geometry.js";
 export const FORMATS = {
     parametric: {
@@ -13,11 +13,11 @@ export const FORMATS = {
         usesSamples: true,
         filename: "polyline-geogebra.txt",
     },
-    spline: {
-        label: "Spline",
-        description: "GeoGebra's own Spline through your points. It ignores your tangents, so it differs from the curve shown.",
-        usesSamples: false,
-        filename: "spline-geogebra.txt",
+    latex: {
+        label: "LaTeX",
+        description: "pgfplots \\addplot commands, one exact cubic piece per segment. Paste them inside an axis environment.",
+        usesSamples: true,
+        filename: "curve-pgfplots.tex",
     },
     csv: {
         label: "CSV",
@@ -28,9 +28,8 @@ export const FORMATS = {
 };
 export function exportCurve(format, points, smooth, samples) {
     const sorted = sortByX(points);
-    const minPoints = format === "spline" ? 3 : 2;
-    if (sorted.length < minPoints) {
-        return { ok: false, message: `Add at least ${minPoints} points to export a ${FORMATS[format].label.toLowerCase()}.` };
+    if (sorted.length < 2) {
+        return { ok: false, message: "Add at least 2 points to export the curve." };
     }
     const segments = buildSegments(sorted, smooth);
     switch (format) {
@@ -38,8 +37,8 @@ export function exportCurve(format, points, smooth, samples) {
             return { ok: true, text: toParametric(segments.map(cubicCoefficients)) };
         case "polyline":
             return { ok: true, text: `Polyline(${pointList(sampleCurve(segments, samples))})` };
-        case "spline":
-            return { ok: true, text: `Spline(${pointList(sorted)})` };
+        case "latex":
+            return { ok: true, text: toPgfplots(segments.map(cubicCoefficients), sorted, samples) };
         case "csv":
             return { ok: true, text: ["x,y", ...sampleCurve(segments, samples).map(p => `${num(p.x)},${num(p.y)}`)].join("\n") };
     }
@@ -88,4 +87,38 @@ function toParametric(coefs) {
         return `If(${args.join(", ")})`;
     };
     return `Curve(${piecewise("x")}, ${piecewise("y")}, t, 0, ${n})`;
+}
+/**
+ * a u³ + b u² + c u + d for pgfmath, with an explicit coefficient and "*" on every term
+ * so the expression is unambiguous to read and to edit by hand.
+ */
+export function pgfPolynomial(c, u) {
+    const terms = [];
+    c.forEach((coef, i) => {
+        const power = 3 - i;
+        const abs = Number(Math.abs(coef).toFixed(6));
+        if (abs === 0)
+            return;
+        const body = power === 0 ? num(abs) : `${num(abs)}*${power === 1 ? u : `${u}^${power}`}`;
+        const sign = coef < 0 ? "-" : "+";
+        terms.push(terms.length === 0 ? (sign === "-" ? `-${body}` : body) : ` ${sign} ${body}`);
+    });
+    return terms.length ? terms.join("") : "0";
+}
+/**
+ * One parametric \addplot per segment, t from 0 to 1. Every plot but the last has
+ * "forget plot", so the curve gets a single \addlegendentry and one colour from the cycle list.
+ */
+function toPgfplots(coefs, points, samples) {
+    const n = coefs.length;
+    const lines = [`% Interpolation curve: ${n} cubic piece${n === 1 ? "" : "s"}. Requires \\usepackage{pgfplots}.`];
+    coefs.forEach((c, i) => {
+        const options = ["thick", "domain=0:1", `samples=${Math.max(2, Math.round(samples))}`, "variable=\\t"];
+        if (i < n - 1)
+            options.push("forget plot");
+        lines.push(`\\addplot[${options.join(", ")}] ({${pgfPolynomial(c.x, "\\t")}}, {${pgfPolynomial(c.y, "\\t")}});`);
+    });
+    lines.push(`% The points (uncomment to mark them):`);
+    lines.push(`% \\addplot[only marks, mark=*, forget plot] coordinates {${points.map(p => `(${num(p.x)},${num(p.y)})`).join(" ")}};`);
+    return lines.join("\n");
 }

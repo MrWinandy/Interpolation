@@ -5,7 +5,7 @@ import {
     autoTangentAt, buildSegments, cubicCoefficients, hermite, length, resolveTangents, sampleCurve,
     slopeOf, snapValue, sortByX, tangentFromSlope, toBezier,
 } from "../dist/geometry.js";
-import { exportCurve, polynomial } from "../dist/export.js";
+import { exportCurve, pgfPolynomial, polynomial } from "../dist/export.js";
 import { decodePoints, encodePoints, Store } from "../dist/state.js";
 
 const close = (a, b, eps = 1e-9) => assert.ok(Math.abs(a - b) < eps, `${a} ≉ ${b}`);
@@ -101,10 +101,28 @@ test("parametric export evaluates to the drawn curve", () => {
 
 test("exports need enough points", () => {
     assert.equal(exportCurve("polyline", pts([0, 0]), true, 10).ok, false);
-    assert.equal(exportCurve("spline", pts([0, 0], [1, 1]), true, 10).ok, false);
     const csv = exportCurve("csv", pts([0, 0], [1, 1]), false, 2);
     assert.ok(csv.ok);
     assert.equal(csv.text, "x,y\n0,0\n0.5,0.5\n1,1");
+});
+
+test("pgfplots export: one exact \\addplot per segment", () => {
+    assert.equal(pgfPolynomial([-1, 0, 0.5, 2], "\\t"), "-1*\\t^3 + 0.5*\\t + 2");
+    const res = exportCurve("latex", sample, true, 40);
+    assert.ok(res.ok);
+    const plots = res.text.split("\n").filter(l => l.startsWith("\\addplot"));
+    assert.equal(plots.length, 3);
+    assert.ok(plots[0].includes("forget plot") && !plots[2].includes("forget plot"));
+    const segs = buildSegments(sample, true);
+    plots.forEach((line, i) => {
+        const m = /\(\{(.*)\}, \{(.*)\}\);$/.exec(line);
+        assert.ok(m, line);
+        const [fx, fy] = [m[1], m[2]].map(e => new Function("t", `return ${e.replace(/\\t/g, "t").replace(/\^/g, "**")}`));
+        for (const u of [0, 0.3, 1]) {
+            close(fx(u), hermite(segs[i], u).x, 1e-5);
+            close(fy(u), hermite(segs[i], u).y, 1e-5);
+        }
+    });
 });
 
 test("share/save encoding round-trips", () => {

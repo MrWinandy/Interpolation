@@ -13,7 +13,8 @@ Draw a smooth curve through points, shape it with tangents, and export it to Geo
 - **Drag** the empty grid to pan, **scroll** or pinch to zoom, **F** to fit.
 - Hold **Shift** to place points off the grid. **Ctrl/⌘ Z** undoes anything.
 - The points table takes exact values (decimal comma works too).
-- **Export:** an exact GeoGebra `Curve(…)`, a sampled `Polyline(…)`, GeoGebra's own `Spline(…)`, or CSV.
+- **Export:** an exact GeoGebra `Curve(…)`, a sampled `Polyline(…)`, pgfplots `\addplot` commands for a LaTeX
+  `axis` environment (exact cubic pieces), or CSV.
 - Your curve is saved in the browser; **Share** copies a link that opens it.
 
 ## How the curve is built
@@ -41,7 +42,7 @@ npm test         # compile + unit tests (node --test)
 | --- | --- |
 | `src/geometry.ts` | Curve math: tangents, clamping, Hermite/Bézier/polynomial forms, sampling |
 | `src/state.ts` | Store with undo/redo, settings, local storage and share-link encoding |
-| `src/export.ts` | GeoGebra and CSV export |
+| `src/export.ts` | GeoGebra, pgfplots (LaTeX) and CSV export |
 | `src/canvas.ts` | SVG grid, drawing, pointer/zoom/pinch interaction |
 | `src/points-table.ts` | Editable points table |
 | `src/main.ts` | Wiring: toolbar, export panel, shortcuts, toasts |

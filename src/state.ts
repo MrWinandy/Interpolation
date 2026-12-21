@@ -256,7 +256,7 @@ function sanitizeSettings(s: Partial<Settings>): Partial<Settings> {
     if (typeof s.showAllTangents === "boolean") out.showAllTangents = s.showAllTangents;
     if (typeof s.gridStep === "number" && s.gridStep > 0) out.gridStep = s.gridStep;
     if (typeof s.samples === "number" && s.samples >= 1) out.samples = Math.round(s.samples);
-    if (s.exportFormat === "parametric" || s.exportFormat === "polyline" || s.exportFormat === "spline" || s.exportFormat === "csv") {
+    if (s.exportFormat === "parametric" || s.exportFormat === "polyline" || s.exportFormat === "latex" || s.exportFormat === "csv") {
         out.exportFormat = s.exportFormat;
     }
     return out;
