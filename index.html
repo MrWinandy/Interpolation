@@ -34,7 +34,7 @@
 
     <label>
         <input type="checkbox" id="editTangents" />
-        Edit
+        Edit tangents
     </label>
 
     <label>
@@ -65,7 +65,7 @@
     <h3 style="margin:0 0 .5rem">Export to GeoGebra</h3>
     <div style="display:flex; gap:.5rem; flex-wrap:wrap; margin-bottom:.5rem">
         <button id="btnExportPolyline">Copy Polyline command</button>
-        <button id="btnExportSpline">Copy Spline command</button>
+        <button id="btnExportSpline" title="Uses GeoGebra's own Spline fit through your points; it ignores your tangents, so it will not match the curve exactly">Copy GeoGebra Spline (own fit)</button>
         <button id="btnExportParam">Copy Parametric Curve</button>
         <button id="btnDownloadCSV">Download CSV (sampled)</button>
         <label style="display:inline-flex; align-items:center; gap:.4rem">
